@@ -33,7 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
     #include <openssl/md5.h>
     #include <openssl/bio.h>
     #include <openssl/evp.h>
@@ -482,7 +482,7 @@ void S3_get_lifecycle(const S3BucketContext *bucketContext,
 }
 
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 // Calculate MD5 and encode it as base64
 void generate_content_md5(const char* data, int size,
                           char* retBuffer, int retBufferSize) {
@@ -527,10 +527,10 @@ void S3_set_lifecycle(const S3BucketContext *bucketContext,
                       int timeoutMs,
                       const S3ResponseHandler *handler, void *callbackData)
 {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     /* This request requires calculating MD5 sum.
-     * MD5 sum requires OpenSSL library, which is not used on Apple.
-     * TODO Implement some MD5+Base64 caculation on Apple
+     * MD5 sum requires OpenSSL library, which is not used on Apple/Windows.
+     * TODO Implement some MD5+Base64 calculation without OpenSSL
      */
     (*(handler->completeCallback))(S3StatusNotSupported, 0, callbackData);
     return;

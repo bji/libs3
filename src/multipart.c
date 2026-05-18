@@ -32,6 +32,9 @@
 
 #include <string.h>
 #include <stdlib.h>
+#ifdef _MSC_VER
+#include <malloc.h>
+#endif
 #include "libs3.h"
 #include "request.h"
 #include "simplexml.h"
@@ -545,9 +548,14 @@ static S3Status make_list_multipart_callback(ListMultipartData *lmData)
                        !strcmp(lmData->isTruncated, "1")) ? 1 : 0;
 
     // Convert the contents
-    S3ListMultipartUpload uploads[lmData->uploadsCount];
-
     int uploadsCount = lmData->uploadsCount;
+#ifdef _MSC_VER
+    S3ListMultipartUpload *uploads =
+        (S3ListMultipartUpload *) _alloca(sizeof(S3ListMultipartUpload) * uploadsCount);
+#else
+    S3ListMultipartUpload uploads[uploadsCount];
+#endif
+
     for (i = 0; i < uploadsCount; i++) {
         S3ListMultipartUpload *uploadDest = &(uploads[i]);
         ListMultipartUpload *uploadSrc = &(lmData->uploads[i]);
@@ -565,7 +573,11 @@ static S3Status make_list_multipart_callback(ListMultipartData *lmData)
 
     // Make the common prefixes array
     int commonPrefixesCount = lmData->commonPrefixesCount;
+#ifdef _MSC_VER
+    char **commonPrefixes = (char **) _alloca(sizeof(char *) * commonPrefixesCount);
+#else
     char *commonPrefixes[commonPrefixesCount];
+#endif
     for (i = 0; i < commonPrefixesCount; i++) {
         commonPrefixes[i] = lmData->commonPrefixes[i];
     }
@@ -586,8 +598,12 @@ static S3Status make_list_parts_callback(ListPartsData *lpData)
                        !strcmp(lpData->isTruncated, "1")) ? 1 : 0;
 
     // Convert the contents
-    S3ListPart Parts[lpData->partsCount];
     int partsCount = lpData->partsCount;
+#ifdef _MSC_VER
+    S3ListPart *Parts = (S3ListPart *) _alloca(sizeof(S3ListPart) * partsCount);
+#else
+    S3ListPart Parts[partsCount];
+#endif
     for (i = 0; i < partsCount; i++) {
         S3ListPart *partDest = &(Parts[i]);
         ListPart *partSrc = &(lpData->parts[i]);

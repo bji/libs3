@@ -33,6 +33,10 @@
 #ifndef PTHREAD_H
 #define PTHREAD_H
 
+#ifndef LIBS3_EXTERNAL_PTHREAD
+
+#include <windows.h>
+
 // This is a minimal implementation of pthreads on Windows, implementing just
 // the APIs needed by libs3
 
@@ -47,5 +51,7 @@ int pthread_mutex_init(pthread_mutex_t *mutex, void *);
 int pthread_mutex_lock(pthread_mutex_t *mutex);
 int pthread_mutex_unlock(pthread_mutex_t *mutex);
 int pthread_mutex_destroy(pthread_mutex_t *mutex);
+
+#endif /* LIBS3_EXTERNAL_PTHREAD */
 
 #endif /* PTHREAD_H */

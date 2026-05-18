@@ -30,9 +30,16 @@
  *
  ************************************************************************** **/
 
+#ifdef _MSC_VER
+#pragma warning(disable: 4996)
+#endif
+
+#ifndef LIBS3_EXTERNAL_PTHREAD
 #include <pthread.h>
+#endif
 #include <sys/utsname.h>
 
+#ifndef LIBS3_EXTERNAL_PTHREAD
 unsigned long pthread_self()
 {
     return (unsigned long) GetCurrentThreadId();
@@ -71,6 +78,7 @@ int pthread_mutex_destroy(pthread_mutex_t *mutex)
 
     return 0;
 }
+#endif /* LIBS3_EXTERNAL_PTHREAD */
 
 
 int uname(struct utsname *u)
@@ -118,7 +126,8 @@ int uname(struct utsname *u)
         break;
 
     default:
-        return -1;
+        u->sysname = "Microsoft Windows";
+        break;
     }
 
     return 0;

@@ -32,6 +32,9 @@
 
 #include <string.h>
 #include <stdlib.h>
+#ifdef _MSC_VER
+#include <malloc.h>
+#endif
 #include "libs3.h"
 #include "request.h"
 #include "simplexml.h"
@@ -484,9 +487,14 @@ static S3Status make_list_bucket_callback(ListBucketData *lbData)
                        !strcmp(lbData->isTruncated, "1")) ? 1 : 0;
 
     // Convert the contents
-    S3ListBucketContent contents[lbData->contentsCount];
-
     int contentsCount = lbData->contentsCount;
+#ifdef _MSC_VER
+    S3ListBucketContent *contents =
+        (S3ListBucketContent *) _alloca(sizeof(S3ListBucketContent) * contentsCount);
+#else
+    S3ListBucketContent contents[contentsCount];
+#endif
+
     for (i = 0; i < contentsCount; i++) {
         S3ListBucketContent *contentDest = &(contents[i]);
         ListBucketContents *contentSrc = &(lbData->contents[i]);
@@ -503,7 +511,11 @@ static S3Status make_list_bucket_callback(ListBucketData *lbData)
 
     // Make the common prefixes array
     int commonPrefixesCount = lbData->commonPrefixesCount;
+#ifdef _MSC_VER
+    char **commonPrefixes = (char **) _alloca(sizeof(char *) * commonPrefixesCount);
+#else
     char *commonPrefixes[commonPrefixesCount];
+#endif
     for (i = 0; i < commonPrefixesCount; i++) {
         commonPrefixes[i] = lbData->commonPrefixes[i];
     }

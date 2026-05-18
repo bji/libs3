@@ -36,6 +36,8 @@
 #ifndef UTSNAME_H
 #define UTSNAME_H
 
+#include <windows.h>
+
 struct utsname
 {
     const char *sysname;

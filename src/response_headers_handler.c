@@ -32,7 +32,11 @@
 
 #include <ctype.h>
 #include <string.h>
+#ifdef _MSC_VER
+#define strncasecmp _strnicmp
+#else
 #include <strings.h>
+#endif
 #include "response_headers_handler.h"
 
 

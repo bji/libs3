@@ -40,13 +40,13 @@
 #include "request_context.h"
 #include "response_headers_handler.h"
 
-#ifdef __APPLE__
-#include <CommonCrypto/CommonHMAC.h>
-#define S3_SHA256_DIGEST_LENGTH CC_SHA256_DIGEST_LENGTH
-#else
-#include <openssl/hmac.h>
-#include <openssl/sha.h>
-#define S3_SHA256_DIGEST_LENGTH SHA256_DIGEST_LENGTH
+#include "crypto_compat.h"
+
+#ifdef _MSC_VER
+#include <malloc.h>
+#define gmtime_r(timep, result) ((gmtime_s((result), (timep)) == 0) ? (result) : NULL)
+#define strtok_r strtok_s
+#pragma warning(disable: 4996)  /* GetVersionEx deprecated */
 #endif
 
 #define USER_AGENT_SIZE 256
@@ -424,11 +424,7 @@ static S3Status compose_amz_headers(const RequestParams *params,
             || params->httpRequestType == HttpRequestTypeHEAD)) {
         // empty payload
         unsigned char md[S3_SHA256_DIGEST_LENGTH];
-#ifdef __APPLE__
-        CC_SHA256("", 0, md);
-#else
-        SHA256((const unsigned char*) "", 0, md);
-#endif
+        s3_sha256("", 0, md);
         values->payloadHash[0] = '\0';
         int i = 0;
         for (; i < S3_SHA256_DIGEST_LENGTH; i++) {
@@ -829,7 +825,11 @@ static void sort_query_string(const char *queryString, char *result,
         tmp++;
     }
 
+#ifdef _MSC_VER
+    const char** params = (const char **)_alloca(numParams * sizeof(const char *));
+#else
     const char* params[numParams];
+#endif
 
     // Where did strdup go?!??
     int queryStringLen = strlen(queryString);
@@ -883,9 +883,14 @@ static void canonicalize_query_string(const char *queryParams,
 #define append(str) len += snprintf(&(buffer[len]), buffer_size - len, "%s", str)
 
     if (queryParams && queryParams[0]) {
-        char sorted[strlen(queryParams) * 2];
+        size_t sortedLen = strlen(queryParams) * 2;
+#ifdef _MSC_VER
+        char *sorted = (char *)_alloca(sortedLen);
+#else
+        char sorted[sortedLen];
+#endif
         sorted[0] = '\0';
-        sort_query_string(queryParams, sorted, sizeof(sorted));
+        sort_query_string(queryParams, sorted, sortedLen);
         append(sorted);
     }
 
@@ -963,20 +968,24 @@ static S3Status compose_auth_header(const RequestParams *params,
 
     int len = 0;
 
+#ifdef _MSC_VER
+    char *canonicalRequest = (char *)_alloca(canonicalRequestLen);
+#else
     char canonicalRequest[canonicalRequestLen];
+#endif
 
-#define buf_append(buf, format, ...)                    \
-    len += snprintf(&(buf[len]), sizeof(buf) - len,     \
+#define buf_append(buf, bufsize, format, ...)                    \
+    len += snprintf(&(buf[len]), (bufsize) - len,        \
                     format, __VA_ARGS__)
 
     canonicalRequest[0] = '\0';
-    buf_append(canonicalRequest, "%s\n", httpMethod);
-    buf_append(canonicalRequest, "%s\n", values->canonicalURI);
-    buf_append(canonicalRequest, "%s\n", values->canonicalQueryString);
-    buf_append(canonicalRequest, "%s\n", values->canonicalizedSignatureHeaders);
-    buf_append(canonicalRequest, "%s\n", values->signedHeaders);
+    buf_append(canonicalRequest, canonicalRequestLen, "%s\n", httpMethod);
+    buf_append(canonicalRequest, canonicalRequestLen, "%s\n", values->canonicalURI);
+    buf_append(canonicalRequest, canonicalRequestLen, "%s\n", values->canonicalQueryString);
+    buf_append(canonicalRequest, canonicalRequestLen, "%s\n", values->canonicalizedSignatureHeaders);
+    buf_append(canonicalRequest, canonicalRequestLen, "%s\n", values->signedHeaders);
 
-    buf_append(canonicalRequest, "%s", values->payloadHash);
+    buf_append(canonicalRequest, canonicalRequestLen, "%s", values->payloadHash);
 
 #ifdef SIGNATURE_DEBUG
     printf("--\nCanonical Request:\n%s\n", canonicalRequest);
@@ -984,17 +993,12 @@ static S3Status compose_auth_header(const RequestParams *params,
 
     len = 0;
     unsigned char canonicalRequestHash[S3_SHA256_DIGEST_LENGTH];
-#ifdef __APPLE__
-    CC_SHA256(canonicalRequest, strlen(canonicalRequest), canonicalRequestHash);
-#else
-    const unsigned char *rqstData = (const unsigned char*) canonicalRequest;
-    SHA256(rqstData, strlen(canonicalRequest), canonicalRequestHash);
-#endif
+    s3_sha256(canonicalRequest, strlen(canonicalRequest), canonicalRequestHash);
     char canonicalRequestHashHex[2 * S3_SHA256_DIGEST_LENGTH + 1];
     canonicalRequestHashHex[0] = '\0';
     int i = 0;
     for (; i < S3_SHA256_DIGEST_LENGTH; i++) {
-        buf_append(canonicalRequestHashHex, "%02x", canonicalRequestHash[i]);
+        buf_append(canonicalRequestHashHex, sizeof(canonicalRequestHashHex), "%02x", canonicalRequestHash[i]);
     }
 
     const char *awsRegion = S3_DEFAULT_REGION;
@@ -1016,55 +1020,35 @@ static S3Status compose_auth_header(const RequestParams *params,
 #endif
 
     const char *secretAccessKey = params->bucketContext.secretAccessKey;
-    char accessKey[strlen(secretAccessKey) + 5];
-    snprintf(accessKey, sizeof(accessKey), "AWS4%s", secretAccessKey);
-
-#ifdef __APPLE__
-    unsigned char dateKey[S3_SHA256_DIGEST_LENGTH];
-    CCHmac(kCCHmacAlgSHA256, accessKey, strlen(accessKey),
-           values->requestDateISO8601, 8, dateKey);
-    unsigned char dateRegionKey[S3_SHA256_DIGEST_LENGTH];
-    CCHmac(kCCHmacAlgSHA256, dateKey, S3_SHA256_DIGEST_LENGTH, awsRegion,
-           strlen(awsRegion), dateRegionKey);
-    unsigned char dateRegionServiceKey[S3_SHA256_DIGEST_LENGTH];
-    CCHmac(kCCHmacAlgSHA256, dateRegionKey, S3_SHA256_DIGEST_LENGTH, "s3", 2,
-           dateRegionServiceKey);
-    unsigned char signingKey[S3_SHA256_DIGEST_LENGTH];
-    CCHmac(kCCHmacAlgSHA256, dateRegionServiceKey, S3_SHA256_DIGEST_LENGTH,
-           "aws4_request", strlen("aws4_request"), signingKey);
-
-    unsigned char finalSignature[S3_SHA256_DIGEST_LENGTH];
-    CCHmac(kCCHmacAlgSHA256, signingKey, S3_SHA256_DIGEST_LENGTH, stringToSign,
-            strlen(stringToSign), finalSignature);
+    size_t accessKeyLen = strlen(secretAccessKey) + 5;
+#ifdef _MSC_VER
+    char *accessKey = (char *)_alloca(accessKeyLen);
 #else
-    const EVP_MD *sha256evp = EVP_sha256();
+    char accessKey[accessKeyLen];
+#endif
+    snprintf(accessKey, accessKeyLen, "AWS4%s", secretAccessKey);
+
     unsigned char dateKey[S3_SHA256_DIGEST_LENGTH];
-    HMAC(sha256evp, accessKey, strlen(accessKey),
-         (const unsigned char*) values->requestDateISO8601, 8, dateKey,
-         NULL);
+    s3_hmac_sha256(accessKey, strlen(accessKey),
+                   values->requestDateISO8601, 8, dateKey);
     unsigned char dateRegionKey[S3_SHA256_DIGEST_LENGTH];
-    HMAC(sha256evp, dateKey, S3_SHA256_DIGEST_LENGTH,
-         (const unsigned char*) awsRegion, strlen(awsRegion), dateRegionKey,
-         NULL);
+    s3_hmac_sha256(dateKey, S3_SHA256_DIGEST_LENGTH,
+                   awsRegion, strlen(awsRegion), dateRegionKey);
     unsigned char dateRegionServiceKey[S3_SHA256_DIGEST_LENGTH];
-    HMAC(sha256evp, dateRegionKey, S3_SHA256_DIGEST_LENGTH,
-         (const unsigned char*) "s3", 2, dateRegionServiceKey, NULL);
+    s3_hmac_sha256(dateRegionKey, S3_SHA256_DIGEST_LENGTH,
+                   "s3", 2, dateRegionServiceKey);
     unsigned char signingKey[S3_SHA256_DIGEST_LENGTH];
-    HMAC(sha256evp, dateRegionServiceKey, S3_SHA256_DIGEST_LENGTH,
-         (const unsigned char*) "aws4_request", strlen("aws4_request"),
-         signingKey,
-         NULL);
+    s3_hmac_sha256(dateRegionServiceKey, S3_SHA256_DIGEST_LENGTH,
+                   "aws4_request", strlen("aws4_request"), signingKey);
 
     unsigned char finalSignature[S3_SHA256_DIGEST_LENGTH];
-    HMAC(sha256evp, signingKey, S3_SHA256_DIGEST_LENGTH,
-         (const unsigned char*) stringToSign, strlen(stringToSign),
-         finalSignature, NULL);
-#endif
+    s3_hmac_sha256(signingKey, S3_SHA256_DIGEST_LENGTH,
+                   stringToSign, strlen(stringToSign), finalSignature);
 
     len = 0;
     values->requestSignatureHex[0] = '\0';
     for (i = 0; i < S3_SHA256_DIGEST_LENGTH; i++) {
-        buf_append(values->requestSignatureHex, "%02x", finalSignature[i]);
+        buf_append(values->requestSignatureHex, sizeof(values->requestSignatureHex), "%02x", finalSignature[i]);
     }
 
     snprintf(values->authCredential, sizeof(values->authCredential),
