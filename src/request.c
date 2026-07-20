@@ -34,6 +34,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/utsname.h>
 #include <libxml/parser.h>
 #include "request.h"
@@ -50,7 +51,7 @@
 #endif
 
 #define USER_AGENT_SIZE 256
-#define REQUEST_STACK_SIZE 32
+#define REQUEST_STACK_SIZE 250
 #define SIGNATURE_SCOPE_SIZE 64
 
 //#define SIGNATURE_DEBUG
@@ -1163,6 +1164,10 @@ static S3Status setup_curl(Request *request,
     // Debugging only
     // curl_easy_setopt_safe(CURLOPT_VERBOSE, 1);
 
+    // Not verify SSL, because we need test in private signed https server
+    curl_easy_setopt_safe(CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt_safe(CURLOPT_SSL_VERIFYHOST, 0L);
+
     // Set private data to request for the benefit of S3RequestContext
     curl_easy_setopt_safe(CURLOPT_PRIVATE, request);
 
@@ -1225,13 +1230,19 @@ static S3Status setup_curl(Request *request,
     curl_easy_setopt_safe(CURLOPT_LOW_SPEED_LIMIT, 1024);
     curl_easy_setopt_safe(CURLOPT_LOW_SPEED_TIME, 120);
 
-    // max connections in connection pool set to 20
-    curl_easy_setopt_safe(CURLOPT_MAXCONNECTS, 20L);
-
     if (params->timeoutMs > 0) {
         curl_easy_setopt_safe(CURLOPT_TIMEOUT_MS, params->timeoutMs);
     }
 
+    // This timeout only limits the connection phase, it has no impact once libcurl
+    // has connected. The connection phase includes the name resolve (DNS) and all
+    // protocol handshakes and negotiations until there is an established connection
+    // with the remote side.
+    // Set connection timeout
+    curl_easy_setopt_safe(CURLOPT_CONNECTTIMEOUT, 300L);
+
+    // Set receive buffer size to 512KB to replace default one (CURL_MAX_WRITE_SIZE, 16KB)
+    curl_easy_setopt_safe(CURLOPT_BUFFERSIZE, 512*1024L);
 
     // Append standard headers
 #define append_standard_header(fieldName)                               \
@@ -1275,6 +1286,9 @@ static S3Status setup_curl(Request *request,
         request->headers =
             curl_slist_append(request->headers, values->amzHeaders[i]);
     }
+
+    // fix issue of Expect: 100-continue in libcurl
+    request->headers = curl_slist_append(request->headers, "Expect:");
 
     // Set the HTTP headers
     curl_easy_setopt_safe(CURLOPT_HTTPHEADER, request->headers);
